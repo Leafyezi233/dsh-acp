@@ -1,16 +1,18 @@
 /** Linux host-composition regression, not a Windows Electron test.
- * Usage: node test/e2e/desktop-rc2.test.mjs /path/to/rc2/npm/prefix
+ * Usage: node test/e2e/desktop-rc2.test.mjs /path/to/rc2/npm/prefix /path/to/prebuilt.tgz
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { pathToFileURL } from 'node:url'
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { execFileSync } from 'node:child_process'
 
 const standalone = resolve(process.argv[2])
-const repo = process.argv[3] ? resolve(process.argv[3]) : fileURLToPath(new URL('../../', import.meta.url))
+assert.ok(process.argv[3]?.endsWith('.tgz'), 'Pass the actual prebuilt tarball, not a source checkout or link')
+const tarball = resolve(process.argv[3])
 const pkg = 'dsh-acp-server'
 const req = createRequire(join(standalone, 'package.json'))
 assert.equal(JSON.parse(await readFile(join(standalone, 'node_modules/@deepseek-ai/dsh/package.json'), 'utf8')).version, '0.2.0-rc.2')
@@ -25,12 +27,35 @@ process.env.DSH_TELEMETRY_DISABLED = '1'
 initializeProfileFromDefault(profile, 'web')
 const dir = join(process.env.DSH_HOME, 'profiles', profile)
 const manifestFile = join(dir, 'package.json')
-const manifest = JSON.parse(await readFile(manifestFile, 'utf8'))
-manifest.dsh.profile.bundles.push(pkg)
-manifest.dependencies[pkg] = 'link:' + repo
-await mkdir(join(dir, 'node_modules'), { recursive: true })
-await symlink(repo, join(dir, 'node_modules', pkg))
-await writeFile(manifestFile, JSON.stringify(manifest))
+const cli = join(standalone, 'node_modules/@deepseek-ai/dsh/lib/bin.js')
+const inventory = async () => (await readdir(join(dir, 'node_modules'), {recursive:true})).filter(path =>
+  /(^|[\\/])@deepseek-ai(?:[+\\/]|$)/.test(path))
+try {
+  // Match the desktop-shaped hoisting that made a package in the plugin
+  // profile win over the host runtime. Do not disable pnpm auto-install peers.
+  await writeFile(join(dir, 'pnpm-workspace.yaml'), 'nodeLinker: hoisted\nautoInstallPeers: true\nstoreDir: '+JSON.stringify(join(temp,'pnpm-store'))+'\ncacheDir: '+JSON.stringify(join(temp,'pnpm-cache'))+'\n')
+  const plugin = (method, value) => execFileSync(process.execPath, [cli, 'plugin', '--profile', profile, method, value],
+    { cwd: temp, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', timeout: 90000 })
+  const previous = process.env.DSH_ACP_PREVIOUS_TARBALL
+  if (previous) {
+    plugin('add', resolve(previous))
+    assert.ok((await inventory()).some(path => /dsh-scope/.test(path)), 'old tarball should create a shadow dsh-scope')
+    console.log('CONTROL: previous tarball installed a second dsh-scope')
+    if (process.env.DSH_ACP_TEST_INPLACE_REPLACE !== '1') plugin('remove', pkg)
+  }
+  plugin('add', tarball)
+  const manifest = JSON.parse(await readFile(manifestFile, 'utf8'))
+  assert.ok(manifest.dsh.profile.bundles.includes(pkg))
+  const installed = JSON.parse(await readFile(join(dir, 'node_modules', pkg, 'package.json'), 'utf8'))
+  assert.equal(installed.version, '0.14.2-desktop.2')
+  const remaining = await inventory()
+  assert.equal(remaining.length, 0, 'Do not start DSH: profile contains host dependency copies: '+remaining.slice(0, 6).join(', '))
+  console.log('PASS: real profile installer left no @deepseek-ai packages in profile node_modules')
+} catch (error) {
+  console.error(error.stdout ?? '', error.stderr ?? '')
+  await rm(temp,{recursive:true,force:true})
+  throw error
+}
 const patch = join(temp, 'fixture.yml')
 // Approximate Desktop's host-owned workspace service with the real Web
 // provider at a differently named seat. This is not the archive provider.
@@ -51,6 +76,10 @@ let ctx
 const abort = new AbortController()
 try {
   ;({ ctx } = await runProfile({ environment: loadLayeredEnv(profile), profile, patchFiles: [patch], args: ['--host', '127.0.0.1', '--port', '0', '--no-open'] }))
+  const presets = await ctx.agentPresets.list()
+  assert.ok(presets.length > 0)
+  assert.deepEqual(presets.filter(p => p.broken).map(p => p.id), [], 'native preset registry contains broken presets')
+  console.log('PASS: native presets healthy:', presets.length)
   const marker = randomUUID()
   const recall = 'Test: recall the preceding marker.'
   const ack = 'Fixture acknowledged the marker.'
