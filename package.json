@@ -1,6 +1,6 @@
 {
   "name": "dsh-acp-server",
-  "version": "0.14.2",
+  "version": "0.14.2-desktop.1",
   "description": "Agent Client Protocol (ACP) server plugin for the DeepSeek Harness (dsh) — drive dsh agents from Zed and any ACP client",
   "icon": "./icon.svg",
   "type": "module",
@@ -45,7 +45,8 @@
     "locale",
     "icon.svg",
     "cordis.patch.yml",
-    "webui.html"
+    "webui.html",
+    "DESKTOP-RC2.md"
   ],
   "dsh": {
     "bundle": {
@@ -56,7 +57,7 @@
     "build": "tsc -p tsconfig.json",
     "clean": "rm -rf lib",
     "test": "npm run build && node --test \"test/unit/*.test.mjs\"",
-    "test:e2e": "node test/e2e/e2e.test.mjs && node test/e2e/run-cli.test.mjs && node test/e2e/serve.test.mjs && node test/e2e/webacp.test.mjs && node test/e2e/web-bare.test.mjs",
+    "test:e2e": "node test/e2e/desktop-rc2.test.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "prepublishOnly": "npm run clean && npm run build",
     "prepare": "npm run build"

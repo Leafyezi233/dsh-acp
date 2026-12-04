@@ -1,53 +1,15 @@
-# The dsh-acp bundle patch: an ACP stdio server directly over dsh-base.
+# Graphical host adapter for DSH 0.2.0-rc.2 (Desktop or Web).
+# The host owns its workspace registry, directory picker, controllers, system
+# prompt and profile. Desktop already provides workspaceRegistry through its
+# archive layer. Mounting the standalone ACP bundle's providers here clashes
+# with that service; disabling or replacing the native service is not a fix.
 #
-# This package is a dsh *profile bundle*: the profile composer reads this file
-# through the `dsh.bundle.patch` manifest field in package.json and applies it
-# as a layer over the empty profile root (dsh-base is the layer before it).
-#
-# The layer mirrors dsh-headless's shape: module-reload HMR stays off (it
-# would print to stdout and corrupt the ACP stream), the coding persona is
-# stated once, and the acp-server row mounts this package.
-
-- id: hmr
-  disabled: true
-
-# dsh >= 0.1.2-rc.1 ships its own ACP bundle (@deepseek-ai/dsh-acp-app) and
-# auto-initializes the `acp` profile template with it, so `dsh plugin
-# --profile acp add dsh-acp-server` lands a composition holding TWO ACP
-# servers on one stdio: both answer `initialize`, then requests split
-# between two session tables ("unknown session"). This bundle's layer is
-# applied after acp-app's, so it disables those rows and stays the single
-# ACP server. Both ids are absent on older dsh, where an unmatched patch id
-# is a silent no-op.
-- id: acp-app-startup
-  disabled: true
-
-- id: acp
-  disabled: true
-
-# dsh 0.2 split the deployment persona into prefix/suffix sections (the
-# single `persona` key is gone); mirror the official acp bundle's wording.
-- id: system-prompt
-  config:
-    personaPrefix: >-
-      You are a coding agent powered by the {{model}} model.
-    personaSuffix: Your working directory is {{cwd}}.
-
+# Require the existing web server so this build cannot fall back to stdio
+# or start a second listener. Standalone ACP remains available upstream.
 - insert:
-    # Host controllers shared with the Web surface. The ACP Remote bridge
-    # needs real providers in this profile too: the base layer only supplies
-    # Typert and its gateway, not workspace or settings methods.
-    - id: workspace
-      name: '@deepseek-ai/dsh-workspace'
-    - id: directory-picker
-      name: '@deepseek-ai/dsh-host-directory-picker-browse'
-    - id: workspace-controller
-      name: '@deepseek-ai/dsh-api-workspace-controller'
-    - id: workspace-files
-      name: '@deepseek-ai/dsh-api-workspace-files'
-    - id: settings-controller
-      name: '@deepseek-ai/dsh-api-settings-controller'
-    - id: acp-serve-startup
-      name: 'dsh-acp-server/serve-startup'
     - id: acp-server
       name: 'dsh-acp-server'
+      inject: [agents, agentDefaultModel, webServer]
+      config:
+        hostControl: false
+        offerAlwaysPermissions: false
